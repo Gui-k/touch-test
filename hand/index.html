@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Locked page</title>
+<style>
+body { margin: 0; min-height: 100vh; display: grid; place-content: center; padding: 16px; box-sizing: border-box; background: #ff9cc4; color: #331a42; font: 600 18px/1.4 system-ui, sans-serif; }
+form { display: grid; gap: 10px; width: min(440px, 88vw); }
+input, button { font: inherit; min-height: 50px; padding: 6px 14px; box-sizing: border-box; border: 3px solid #331a42; border-radius: 16px; }
+input { background: #fff; color: #331a42; } button { background: #331a42; color: #fff; }
+label.keep { display: flex; gap: 10px; align-items: center; font-weight: 500; font-size: 16px; } .keep input { width: 22px; min-height: 22px; }
+p { margin: 0; min-height: 1.4em; font-size: 16px; }
+</style>
+</head>
+<body>
+<form id="f">
+  <label for="w">Password</label>
+  <input id="w" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+  <label class="keep"><input id="keep" type="checkbox" checked> Remember on this device</label>
+  <button id="go">Open</button>
+  <p id="say" role="alert"></p>
+</form>
+<script>
+(() => {
+  const $ = (i) => document.getElementById(i), say = (t) => { $('say').textContent = t; };
+  const store = { get() { try { return localStorage.getItem('open'); } catch { return null; } }, set(v) { try { v ? localStorage.setItem('open', v) : localStorage.removeItem('open'); } catch { /* no storage */ } } };
+  let data = null;
+  const load = async () => { if (!data) { const r = await fetch('./game.bin', { cache: 'no-cache' }); if (!r.ok) throw new Error('missing'); data = new Uint8Array(await r.arrayBuffer()); } return data; };
+  async function open(raw) {
+    const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+    const zip = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: data.slice(16, 28) }, key, data.slice(28));
+    const { page, modules } = JSON.parse(await new Response(new Blob([zip]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
+    const imports = {};
+    for (const n in modules) imports['game/' + n] = URL.createObjectURL(new Blob([modules[n]], { type: 'text/javascript' }));
+    document.open();
+    document.write(page.replace('<!--MAP-->', () => '<script type="importmap">' + JSON.stringify({ imports }) + '<\/script>'));
+    document.close();
+  }
+  $('f').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const word = $('w').value.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (!word) return say('Type the password first.');
+    $('go').disabled = true; say('One moment…');
+    try { await load(); } catch { $('go').disabled = false; return say('No connection. Try again.'); }
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(word), 'PBKDF2', false, ['deriveBits']);
+    const raw = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: data.slice(0, 16), iterations: 1000000 }, base, 256));
+    const keep = $('keep').checked;
+    try { await open(raw); store.set(keep ? btoa(String.fromCharCode(...raw)) : ''); } catch { $('go').disabled = false; say('That is not the password.'); }
+  });
+  const known = store.get();
+  if (known) load().then(() => open(Uint8Array.from(atob(known), (c) => c.charCodeAt(0)))).catch(() => { store.set(''); say('The page has changed. Type the password again.'); });
+})();
+</script>
+</body>
+</html>
